@@ -18,7 +18,7 @@ import database as db
 
 test_mode = False
 # test_mode = True
-days = 16
+days = 30
 
 start_date = (datetime.today()-timedelta(days=days)).date()
 end_date = datetime.today().date()
@@ -26,6 +26,8 @@ print(start_date, end_date)
 
 result = db.session.query(db.Link).filter_by(ended=False)
 active = result.count()
+
+manual_review = []
 
 if(test_mode):
     print("Script is running in test mode, so no changes will be made.")
@@ -101,6 +103,9 @@ for row in result:
                     print(count,'------',row.recurring_id, row.wa_id)
                     print(row)
                     contact_id = 38657966 if test_mode else row.wa_id
+                    if contact_id == 31696248 or contact_id == 50435207:
+                        print("Skip broken account")
+                        continue
                     # contact_id = contact_id
 
                     result = gf.get_payments_by_contact_id(contact_id, transaction_date-timedelta(days=1), transaction_date+timedelta(days=1))
@@ -117,9 +122,9 @@ for row in result:
                                 if(fabs(payment.Value - float(transaction.amount.value)) <0.01):
                                     payment_date = gf.WADateToDateTime(payment.DocumentDate)
                                     print(payment_date.date(), transaction_date.date())
-                                    if(payment_date.date() == transaction_date.date()):
-                                        print("Payment found in Wild Apricot?")
-                                        # wa_payment = payment
+                                    if(payment_date.date() == transaction_date.date() and transaction.transaction_id in payment.Comment):
+                                        print("Payment found in Wild Apricot!")
+                                        wa_payment = payment
                                     else:
                                         print("Payment MAYBE found in Wild Apricot?")
                     except AttributeError as err:
@@ -130,11 +135,11 @@ for row in result:
                     renewal_date = None
                     invoice_to_pay = None
                     new_renewal_date = datetime.strptime(agreement.agreement_details.next_billing_date, "%Y-%m-%dT%H:%M:%SZ")
-                    res = CheckInvoices(contact_id, transaction.amount.value, transaction_date)
+                    matching_invoice = CheckInvoices(contact_id, transaction.amount.value, transaction_date)
                     auto_update = True
 
-                    if not res:
-                        auto_update = False
+                    # if not matching_invoice:
+                    #     auto_update = False
 
                     for field in wa_user.FieldValues:
                         if field.SystemCode == "RenewalDue":
@@ -142,7 +147,7 @@ for row in result:
                                 renewal_date = datetime.strptime(field.Value, '%Y-%m-%dT%H:%M:%S')
                             else:
                                 renewal_date = None
-                                auto_update = False
+                                # auto_update = False
 
                     if renewal_date:
                         if renewal_date > new_renewal_date + timedelta(days=7):
@@ -157,23 +162,36 @@ for row in result:
                         # print("Could not find payment in Wild Apricot!")
                     else:
                         print("Payment already exists in WA!")
-                        continue
 
                     if wa_user.Status == "PendingRenewal":
                         print("PENDING!")
+                    elif wa_user.Status == "Lapsed":
+                        print("LAPSED!")
+                    elif wa_user.MembershipLevel.Name == "Non-Member":
+                        print("NON-MEMBER!")
+                    elif wa_user.MembershipLevel.Name in ("6 months (grandfathered)", "12 months (grandfathered)", "Monthly (grandfathered)", "Non-Member"):
+                        print(f"In membership level: {wa_user.MembershipLevel.Name}")
                     else:
                         auto_update = False
                         print(wa_user.Status)
                     
+                    if not wa_user.MembershipLevel.Name in ("6 months (grandfathered)", "12 months (grandfathered)", "Monthly (grandfathered)", "Non-Member"):
+                        print(f"Not in expected membership level: {wa_user.MembershipLevel.Name}")
+
                     update = False
+
+                    if not auto_update:
+                        print("Queueing for manual review")
+                        manual_review.append(row.wa_id)
+                        continue
+                    # Prompt user for input
                     if not test_mode and not auto_update:
-                    # if not test_mode and not auto_update:
                         print("\nManual approval required!")
                         print("-------------------------------------")
                         print(f"Status:\t\t\t{wa_user.Status}")
                         print(f"Renewal Date:\t\t{renewal_date}")
                         print(f"New Renewal Date:\t{new_renewal_date}")
-                        print(f"Renewal Invoice:\t{res.Id if res else 'Not Found!'}")
+                        print(f"Renewal Invoice:\t{matching_invoice.Id if matching_invoice else 'Not Found!'}")
                         print("-------------------------------------")
 
                         while True:
@@ -184,52 +202,73 @@ for row in result:
                             elif response.lower().strip() == 'n':
                                 break
 
-                    if res:
-                        invoice_to_pay = res
-                    else:
-                        if not test_mode and (update or auto_update):
-                            if not renewal_date or wa_user.MembershipLevel.Name == "Non-Member":
-                                input("No active membership! Manual intervention required\n"
-                                      "Fix membership status and re-run.")
-                            elif (abs((renewal_date - new_renewal_date).days) > 3):
-                                print(f"Creating invoice...")
-                                notes = f"Membership renewal. Level: {wa_user.MembershipLevel.Name}. Renew to {new_renewal_date}"
-                                internal_notes = "Generated by python script"
+                    if matching_invoice:
+                        invoice_to_pay = matching_invoice
+
+                    if (update or auto_update):
+                        reactivate = False
+                        if not renewal_date or wa_user.MembershipLevel.Name == "Non-Member" or wa_user.Status == "Lapsed":
+                            # input("No active membership! Manual intervention required\n"
+                            #       "Fix membership status and re-run.")
+                            print(transaction.amount.value)
+                            payment_amount = float(transaction.amount.value)
+                            if payment_amount == 25.00:
+                                reactivate = True
+                                print("Change to Monthly")
+                                gf.update_membership_level_by_id(contact_id, 736152, ReInvoice=False, debug=False)
+                            if payment_amount == 150.00:
+                                reactivate = True
+                                print("Change to 6 Months")
+                                gf.update_membership_level_by_id(contact_id, 736236, ReInvoice=False, debug=False)
+                            if payment_amount == 300.00:
+                                reactivate = True
+                                print("Change to 12 months")
+                                gf.update_membership_level_by_id(contact_id, 736268, ReInvoice=False, debug=False)
+                        if (not renewal_date or (abs((renewal_date - new_renewal_date).days) > 3) or reactivate) and not invoice_to_pay:
+                            print(f"Creating invoice...")
+                            notes = f"Membership renewal. Level: {wa_user.MembershipLevel.Name}. Renew to {new_renewal_date}"
+                            internal_notes = "Generated by python script"
+                            if not test_mode:
                                 gf.create_invoice(contact_id=contact_id, value=transaction.amount.value, created_by_id=None, 
                                             DocumentNumber = None, OrderType = 'MembershipRenewal', InternalMemo = internal_notes, 
                                             PublicMemo = '', Notes = notes, document_date=transaction_date )
+                            new_invoice = CheckInvoices(contact_id, transaction.amount.value, transaction_date)
+                            
+                            if new_invoice:
+                                invoice_to_pay = new_invoice
                             else:
-                                print("!!Not creating invoice, membership is already current!!")
+                                print("Failed to create invoice!")
+                                # continue
+                        else:
+                            print("!!Not creating invoice, membership is already current!!")
 
-                    res = CheckInvoices(contact_id, transaction.amount.value, transaction_date)
-                    
-                    if res:
-                        invoice_to_pay = res
-                    else:
-                        print("Failed to create invoice!")
-                        # continue
 
                     if invoice_to_pay:
                         print(f"Identified PP transaction {transaction.transaction_id} which should apply to WA invoice {invoice_to_pay.Id}")
                     # else:                        
                         # wa_level = gf.get_membership_level(wa_user.MembershipLevel.Id)
                         # new_renewal_date = datetime.strptime(agreement.agreement_details.next_billing_date, "%Y-%m-%dT%H:%M:%SZ").date()
-                    else:
-                        print("Creating payment without an invoice. This is likely due to a double payment. Please double check this transaction.")
-                        input("Press [Enter] to continue.")
+                    # else:
+                    #     print("Creating payment without an invoice. This is likely due to a double payment. Please double check this transaction.")
+                    #     input("Press [Enter] to continue.")
 
+
+                    # Create Payment in Wild Apricot
                     if not test_mode and (update or auto_update):
-                        wa_payment = gf.create_payment_for_contact_id(contact_id, amount=transaction.amount.value, 
-                            tenderId=506396, comment="PayPal_Transaction_ID: %s" % transaction.transaction_id,
-                            paydate=transaction_date)
-                        print(wa_payment.Id)
+                        if not wa_payment:
+                            wa_payment = gf.create_payment_for_contact_id(contact_id, amount=transaction.amount.value, 
+                                tenderId=506396, comment="PayPal_Transaction_ID: %s" % transaction.transaction_id,
+                                paydate=transaction_date)
+                            print(f"Created WA payment {wa_payment.Id} from PP transaction {transaction.transaction_id} ")
                         if invoice_to_pay:
                             print(invoice_to_pay.Id)
                             result = gf.assign_payment_to_invoice(wa_payment.Id, invoice_to_pay.Id, transaction.amount.value)
+                            # gf.set_member_renewal_date(contact_id, new_renewal_date, "Active")
+                            print(f"Applied WA Payment {wa_payment.Id} to WA invoice {invoice_to_pay.Id}")
+
+                        if new_renewal_date:
                             gf.set_member_renewal_date(contact_id, new_renewal_date, "Active")
-                            print(f"Created WA payment {wa_payment.Id} from PP transaction {transaction.transaction_id} and applied it to WA invoice {invoice_to_pay.Id}")
-                        else:
-                            print(f"Created WA payment {wa_payment.Id} from PP transaction {transaction.transaction_id}")
+
                         new_payment = db.Payment(pp_transaction_id=transaction.transaction_id, wa_payment_id=wa_payment.Id)
                         db.session.add(new_payment)
                         db.session.commit()
@@ -239,5 +278,7 @@ for row in result:
             print('KeyError')
 
     count += 1
+    input("Next >>>\n")
 
 print(active)
+print(manual_review)

@@ -146,9 +146,10 @@ class WaApiClient(object):
     def _parse_response(http_response, Printout=False):
         decoded = json.loads(http_response.read().decode())
         if (Printout == True):
-                print("Decoded")
-                print(decoded)
-                print("End Decoded")
+                pass
+                # print("Decoded")
+                # print(decoded)
+                # print("End Decoded")
         if isinstance(decoded, list):
             result = []
             for item in decoded:

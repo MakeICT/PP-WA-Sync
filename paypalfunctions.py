@@ -5,10 +5,10 @@ from paypalrestsdk import Payment, BillingAgreement, ResourceNotFound
 #logging.basicConfig(level=logging.INFO)
 
 #See the paypal api docs for how to do this with environment 
-#paypalrestsdk.configure({
-  #"mode": "sandbox", # sandbox or live
-  #"client_id": None,
-  #"client_secret": None })
+paypalrestsdk.configure({
+  "mode": "live", # sandbox or live
+  "client_id": "Aa_CDiN-Qa-9uAcmigm-of5geXbxzVn3PEty6D9Bdb2lGKGx2Nr3BhVNwmkC1GZ9z8nbH-s4dt42pmAm",
+  "client_secret": "EApPbkTRmo-TWj_k9lPQpKXMfqIe4jeSFHqSCl9O9OXq4OUZvntqpB0r3xPmGpcTAbKno4Li340PZoz_"})
 
 
 #IDs should be of the form I-xxxxxxxxxxxx for billing agreements. 
